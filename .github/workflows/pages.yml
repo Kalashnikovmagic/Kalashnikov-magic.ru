@@ -21,12 +21,47 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout
+      - name: Check out the site snapshot for this domain
         uses: actions/checkout@v4
+        with:
+          repository: Kalashnikovmagic/focusnik-stavropol.rf
+          ref: 9e89a16f85f34a050e3685f3cd1b1032bac42a40
+          path: published-site
+          persist-credentials: false
 
-      - name: Stamp asset version
+      - name: Set domain metadata and preserve existing booking links
+        shell: bash
         run: |
-          sed -i "s/__ASSET_VERSION__/${GITHUB_SHA}/g" index.html
+          set -euo pipefail
+          cd published-site
+          rm -rf .git .github
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          
+          host = 'kalashnikov-magic.ru'
+          previous = 'xn----8sbgvjbkkhhallheqkp3o.xn--p1ai'
+          root = Path('.')
+          assert (root / 'CNAME').read_text().strip() == previous
+          (root / 'CNAME').write_text(host + '\n')
+          for name in ('index.html', 'privacy.html'):
+              path = root / name
+              raw = path.read_text().replace('https://' + previous, 'https://' + host)
+              raw = raw.replace('https://фокусник-ставрополь.рф', 'https://' + host)
+              raw = raw.replace('https://kalashnikov.magic', 'https://' + host)
+              raw = raw.replace('__ASSET_VERSION__', os.environ['GITHUB_SHA'])
+              if name == 'index.html':
+                  replace = '<section class="book" id="book">'
+                  assert raw.count(replace) == 1
+                  raw = raw.replace(replace, replace + '<span id="scene8" aria-hidden="true"></span>')
+              else:
+                  raw = raw.replace('</title>', '</title>\n<link rel="canonical" href="https://' + host + '/privacy.html">', 1)
+              path.write_text(raw)
+          (root / 'robots.txt').write_text('User-agent: *\nAllow: /\n\nSitemap: https://' + host + '/sitemap.xml\n')
+          (root / 'sitemap.xml').write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + ''.join('  <url><loc>https://' + host + route + '</loc></url>\n' for route in ('/', '/privacy.html')) + '</urlset>\n')
+          PY
+          test -s index.html
+          test -s privacy.html
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -34,7 +69,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: published-site
 
       - name: Deploy to GitHub Pages
         id: deployment
